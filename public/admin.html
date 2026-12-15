@@ -4,20 +4,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GORDEY — Управление розыгрышем</title>
+<title>GORDEY GIVEAWAY — ADMIN</title>
 <style>
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  padding: 24px;
+  padding: 20px;
   background: #070d1c;
   color: white;
   font-family: Arial, sans-serif;
 }
-main {
-  max-width: 1100px;
-  margin: auto;
-}
+main { max-width: 1200px; margin: auto; }
 .card {
   background: #101e36;
   border: 1px solid #294d80;
@@ -32,16 +29,13 @@ input, button {
   margin: 5px 0;
   font-size: 15px;
 }
-input {
-  width: 100%;
-  max-width: 400px;
-}
+input { width: 100%; max-width: 350px; }
 button {
   background: #0878ed;
   color: white;
   cursor: pointer;
 }
-button:disabled { opacity: .5; }
+button:disabled { opacity: .4; }
 .number {
   font-size: 48px;
   color: #ffda73;
@@ -70,7 +64,7 @@ a { color: #80baff; }
   <input id="password" type="password"
     placeholder="Секретный пароль"
     autocomplete="off">
-  <button onclick="loadData()">Войти / Обновить</button>
+  <button onclick="reset()">Войти / Обновить</button>
   <p id="message"></p>
 </div>
 
@@ -81,10 +75,17 @@ a { color: #80baff; }
   </div>
 
   <div class="card">
-    <button onclick="downloadCSV()">
-      Скачать отображаемые записи CSV
+    <input id="search"
+      placeholder="Номер участника или VK ID">
+    <button onclick="reset()">Найти</button>
+    <button onclick="clearSearch()">Сбросить</button>
+    <br>
+    <button id="export" onclick="downloadCSV()">
+      Скачать всех участников CSV
     </button>
+    <p id="progress"></p>
     <p id="shown"></p>
+
     <div class="scroll">
       <table>
         <thead>
@@ -97,49 +98,69 @@ a { color: #80baff; }
         <tbody id="rows"></tbody>
       </table>
     </div>
+
+    <button id="prev" onclick="previousPage()">
+      Назад
+    </button>
+    <button id="next" onclick="nextPage()">
+      Далее
+    </button>
   </div>
 </div>
 </main>
 
 <script>
-let participants = [];
+const el = id => document.getElementById(id);
+let cursors = ['0'];
+let nextCursor = null;
+let page = 0;
+let loading = false;
+let activeSearch = '';
+
+async function request(after = '0', search = '') {
+  const params = new URLSearchParams({
+    after, search
+  });
+
+  const response = await fetch('/api/admin?' + params, {
+    headers: {
+      Authorization: 'Bearer ' + el('password').value
+    },
+    cache: 'no-store'
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || data.status !== 'ok') {
+    throw new Error('Request failed');
+  }
+
+  return data;
+}
 
 async function loadData() {
-  const message = document.getElementById('message');
-  const dashboard = document.getElementById('dashboard');
-  const rows = document.getElementById('rows');
-
-  dashboard.hidden = true;
-  participants = [];
-  rows.replaceChildren();
-  message.textContent = 'Загрузка...';
+  if (loading) return;
+  loading = true;
+  el('message').textContent = 'Загрузка...';
+  el('prev').disabled = true;
+  el('next').disabled = true;
 
   try {
-    const password = document.getElementById('password').value;
+    const data = await request(
+      cursors[page], activeSearch
+    );
 
-    const response = await fetch('/api/admin', {
-      headers: {
-        Authorization: 'Bearer ' + password
-      },
-      cache: 'no-store'
-    });
+    el('total').textContent =
+      Number(data.total).toLocaleString('ru-RU');
 
-    const data = await response.json();
+    el('rows').replaceChildren();
 
-    if (!response.ok || data.status !== 'ok') {
-      throw new Error('Access denied');
-    }
-
-    participants = data.participants;
-    document.getElementById('total').textContent = data.total;
-    document.getElementById('shown').textContent =
-      'Показано ' + participants.length + ' из ' + data.total;
-
-    participants.forEach(p => {
+    for (const p of data.participants) {
       const tr = document.createElement('tr');
 
       const number = document.createElement('td');
-      number.textContent = String(p.id).padStart(6, '0');
+      number.textContent =
+        String(p.id).padStart(6, '0');
 
       const profile = document.createElement('td');
       const link = document.createElement('a');
@@ -156,42 +177,112 @@ async function loadData() {
         });
 
       tr.append(number, profile, date);
-      rows.appendChild(tr);
-    });
+      el('rows').appendChild(tr);
+    }
 
-    dashboard.hidden = false;
-    message.textContent = 'Данные обновлены';
+    nextCursor = data.nextCursor;
+
+    el('shown').textContent =
+      'Страница ' + (page + 1) +
+      ' | Записей: ' + data.participants.length;
+
+    el('prev').disabled = page === 0;
+    el('next').disabled = !data.hasMore;
+    el('dashboard').hidden = false;
+    el('message').textContent = 'Данные обновлены';
 
   } catch {
-    message.textContent = 'Ошибка доступа или соединения';
+    el('dashboard').hidden = true;
+    el('rows').replaceChildren();
+    el('message').textContent =
+      'Ошибка доступа или соединения';
+  } finally {
+    loading = false;
   }
 }
 
-function downloadCSV() {
-  const lines = [
-    'Number;VK ID;Profile;Registered at'
+function reset() {
+  if (loading) return;
+  cursors = ['0'];
+  page = 0;
+  activeSearch = el('search').value.trim();
+  loadData();
+}
+
+function clearSearch() {
+  el('search').value = '';
+  reset();
+}
+
+function nextPage() {
+  if (!nextCursor || loading) return;
+  page++;
+  cursors[page] = nextCursor;
+  loadData();
+}
+
+function previousPage() {
+  if (page === 0 || loading) return;
+  page--;
+  loadData();
+}
+
+async function downloadCSV() {
+  el('export').disabled = true;
+
+  let cursor = '0';
+  let count = 0;
+  const parts = [
+    '\uFEFFNumber;VK ID;Profile;Registered at\r\n'
   ];
 
-  participants.forEach(p => {
-    lines.push([
-      p.id,
-      p.vk_user_id,
-      'https://vk.com/id' + p.vk_user_id,
-      p.created_at
-    ].join(';'));
-  });
+  try {
+    while (true) {
+      const data = await request(cursor, '');
 
-  const blob = new Blob(
-    ['\uFEFF' + lines.join('\r\n')],
-    { type: 'text/csv;charset=utf-8' }
-  );
+      parts.push(data.participants.map(p => [
+        String(p.id).padStart(6, '0'),
+        p.vk_user_id,
+        'https://vk.com/id' + p.vk_user_id,
+        p.created_at
+      ].join(';')).join('\r\n') + '\r\n');
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'gordey-participants.csv';
-  a.click();
-  URL.revokeObjectURL(url);
+      count += data.participants.length;
+
+      el('progress').textContent =
+        'Загружено участников: ' + count;
+
+      if (!data.hasMore) break;
+
+      if (!data.nextCursor ||
+          data.nextCursor === cursor) {
+        throw new Error('Invalid cursor');
+      }
+
+      cursor = data.nextCursor;
+    }
+
+    const blob = new Blob(parts, {
+      type: 'text/csv;charset=utf-8'
+    });
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'gordey-participants.csv';
+    a.click();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    el('progress').textContent =
+      'Выгружено участников: ' + count;
+
+  } catch {
+    el('progress').textContent =
+      'Выгрузка прервана. Попробуйте снова.';
+  } finally {
+    el('export').disabled = false;
+  }
 }
 </script>
 </body>
