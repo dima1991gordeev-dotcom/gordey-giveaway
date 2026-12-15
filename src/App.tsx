@@ -1,13 +1,17 @@
+
 import { useState } from 'react';
 import bridge from '@vkontakte/vk-bridge';
 
 const GROUP_URL = 'https://vk.com/gordeyvlog';
-const POST_URL = ''; // Добавим после публикации конкурса
+const POST_URL = import.meta.env.VITE_CONTEST_POST_URL || '';
 
 export default function App() {
   const [subscribed, setSubscribed] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [registering, setRegistering] = useState(false);
+  const [number, setNumber] = useState<string | null>(null);
+  const [result, setResult] = useState('');
 
   async function checkSubscription() {
     setBusy(true);
@@ -31,9 +35,58 @@ export default function App() {
         ? 'Подписка подтверждена!'
         : 'Подпишись на группу и повтори проверку.');
     } catch {
-      setMessage('Не удалось проверить подписку. Открой приложение внутри ВКонтакте и попробуй снова.');
+      setMessage('Не удалось проверить подписку. Открой приложение внутри ВКонтакте.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function register() {
+    setRegistering(true);
+    setResult('');
+
+    try {
+      const response = await fetch('/api/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          launchParams: window.location.search.slice(1)
+        })
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.status === 'registered' &&
+          data.number != null) {
+        setNumber(String(data.number).padStart(6, '0'));
+        setResult('Ты успешно зарегистрирован!');
+        return;
+      }
+
+      switch (data.error) {
+        case 'Subscription required':
+          setSubscribed(false);
+          setResult('Подпишись на группу ВКонтакте.');
+          break;
+        case 'Repost required':
+          setResult('Репост не найден. Сделай репост конкурсной записи и повтори попытку.');
+          break;
+        case 'Registration closed':
+          setResult('Регистрация пока закрыта.');
+          break;
+        case 'Invalid VK signature':
+        case 'Invalid VK user':
+          setResult('Открой приложение непосредственно внутри ВКонтакте.');
+          break;
+        default:
+          setResult('Не удалось завершить регистрацию. Попробуй позже.');
+      }
+    } catch {
+      setResult('Ошибка соединения. Попробуй позже.');
+    } finally {
+      setRegistering(false);
     }
   }
 
@@ -100,11 +153,33 @@ export default function App() {
           text-decoration: none;
           cursor: pointer;
         }
-        .action:disabled { opacity: .5; cursor: not-allowed; }
+        .action:disabled {
+          opacity: .5;
+          cursor: not-allowed;
+        }
         .success { color: #71e6a1; }
         .message { padding: 12px; font-size: 14px; }
         .join { background: #ffda73; color: #302407; }
-        .footer { margin-top: 24px; color: #7893b8; font-size: 11px; }
+        .ticket {
+          padding: 24px 12px;
+          margin-top: 20px;
+          border: 2px solid #ffda73;
+          border-radius: 18px;
+          background: #172d4e;
+        }
+        .ticket-number {
+          color: #ffda73;
+          font-size: 38px;
+          font-weight: bold;
+          letter-spacing: 5px;
+          overflow-wrap: anywhere;
+          margin: 15px 0;
+        }
+        .footer {
+          margin-top: 24px;
+          color: #7893b8;
+          font-size: 11px;
+        }
       `}</style>
 
       <section className="giveaway">
@@ -124,44 +199,66 @@ export default function App() {
           <p>10 копий игры среди участников</p>
         </div>
 
-        <h3>Как принять участие?</h3>
+        {number === null ? (
+          <>
+            <h3>Как принять участие?</h3>
 
-        <div className="step">
-          <b>1. Подпишись на группу ВКонтакте</b>
+            <div className="step">
+              <b>1. Подпишись на группу ВКонтакте</b>
 
-          <a className="action" href={GROUP_URL}
-            target="_blank" rel="noreferrer">
-            ПОДПИСАТЬСЯ НА ГРУППУ
-          </a>
+              <a className="action" href={GROUP_URL}
+                target="_blank" rel="noreferrer">
+                ПОДПИСАТЬСЯ НА ГРУППУ
+              </a>
 
-          <button className="action"
-            onClick={checkSubscription} disabled={busy}>
-            {busy ? 'ПРОВЕРЯЕМ...' : 'ПРОВЕРИТЬ ПОДПИСКУ'}
-          </button>
+              <button className="action"
+                onClick={checkSubscription}
+                disabled={busy || registering}>
+                {busy ? 'ПРОВЕРЯЕМ...' : 'ПРОВЕРИТЬ ПОДПИСКУ'}
+              </button>
 
-          {subscribed === true &&
-            <p className="success">✓ Подписка подтверждена</p>}
+              {subscribed === true &&
+                <p className="success">✓ Подписка подтверждена</p>}
 
-          {message && <div className="message">{message}</div>}
-        </div>
+              {message && subscribed !== true &&
+                <div className="message">{message}</div>}
+            </div>
 
-        <div className="step">
-          <b>2. Сделай репост конкурсной записи</b>
-          {POST_URL ? (
-            <a className="action" href={POST_URL}
-              target="_blank" rel="noreferrer">
-              ОТКРЫТЬ КОНКУРСНЫЙ ПОСТ
-            </a>
-          ) : (
-            <p>Конкурсная запись пока не опубликована.</p>
-          )}
-        </div>
+            <div className="step">
+              <b>2. Сделай репост конкурсной записи</b>
 
-        <button className="action join" disabled>
-          ПРИНЯТЬ УЧАСТИЕ
-        </button>
+              {POST_URL ? (
+                <a className="action" href={POST_URL}
+                  target="_blank" rel="noreferrer">
+                  ОТКРЫТЬ КОНКУРСНЫЙ ПОСТ
+                </a>
+              ) : (
+                <p>Конкурсная запись пока не опубликована.</p>
+              )}
+            </div>
 
-        <p>Регистрация пока недоступна.</p>
+            <button className="action join"
+              onClick={register}
+              disabled={!POST_URL || registering || busy}>
+              {registering
+                ? 'ПРОВЕРЯЕМ УСЛОВИЯ...'
+                : 'ПРИНЯТЬ УЧАСТИЕ'}
+            </button>
+
+            {!POST_URL && <p>Регистрация пока недоступна.</p>}
+
+            {result && <div className="message">{result}</div>}
+          </>
+        ) : (
+          <div className="ticket">
+            <div className="emoji">🏆</div>
+            <h2 className="success">ТЫ В ИГРЕ!</h2>
+            <p>Ты участвуешь в розыгрыше!</p>
+            <p>Твой уникальный номер:</p>
+            <div className="ticket-number">{number}</div>
+            <p>Сохрани свой номер. Удачи!</p>
+          </div>
+        )}
 
         <div className="footer">
           GORDEY VLOG • LADA NIVA • GTA VI
