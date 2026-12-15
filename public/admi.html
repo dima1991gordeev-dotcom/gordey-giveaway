@@ -1,0 +1,198 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GORDEY — Управление розыгрышем</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px;
+  background: #070d1c;
+  color: white;
+  font-family: Arial, sans-serif;
+}
+main {
+  max-width: 1100px;
+  margin: auto;
+}
+.card {
+  background: #101e36;
+  border: 1px solid #294d80;
+  border-radius: 18px;
+  padding: 24px;
+  margin-bottom: 20px;
+}
+input, button {
+  padding: 14px;
+  border-radius: 10px;
+  border: 0;
+  margin: 5px 0;
+  font-size: 15px;
+}
+input {
+  width: 100%;
+  max-width: 400px;
+}
+button {
+  background: #0878ed;
+  color: white;
+  cursor: pointer;
+}
+button:disabled { opacity: .5; }
+.number {
+  font-size: 48px;
+  color: #ffda73;
+  font-weight: bold;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th, td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #294d80;
+}
+a { color: #80baff; }
+.scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+<h1>GORDEY GIVEAWAY</h1>
+<p>Нива + 10 копий GTA VI</p>
+
+<div class="card">
+  <h2>Панель администратора</h2>
+  <input id="password" type="password"
+    placeholder="Секретный пароль"
+    autocomplete="off">
+  <button onclick="loadData()">Войти / Обновить</button>
+  <p id="message"></p>
+</div>
+
+<div id="dashboard" hidden>
+  <div class="card">
+    <p>Всего участников</p>
+    <div class="number" id="total">0</div>
+  </div>
+
+  <div class="card">
+    <button onclick="downloadCSV()">
+      Скачать отображаемые записи CSV
+    </button>
+    <p id="shown"></p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Номер</th>
+            <th>Профиль VK</th>
+            <th>Дата регистрации</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</main>
+
+<script>
+let participants = [];
+
+async function loadData() {
+  const message = document.getElementById('message');
+  const dashboard = document.getElementById('dashboard');
+  const rows = document.getElementById('rows');
+
+  dashboard.hidden = true;
+  participants = [];
+  rows.replaceChildren();
+  message.textContent = 'Загрузка...';
+
+  try {
+    const password = document.getElementById('password').value;
+
+    const response = await fetch('/api/admin', {
+      headers: {
+        Authorization: 'Bearer ' + password
+      },
+      cache: 'no-store'
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || data.status !== 'ok') {
+      throw new Error('Access denied');
+    }
+
+    participants = data.participants;
+    document.getElementById('total').textContent = data.total;
+    document.getElementById('shown').textContent =
+      'Показано ' + participants.length + ' из ' + data.total;
+
+    participants.forEach(p => {
+      const tr = document.createElement('tr');
+
+      const number = document.createElement('td');
+      number.textContent = String(p.id).padStart(6, '0');
+
+      const profile = document.createElement('td');
+      const link = document.createElement('a');
+      link.href = 'https://vk.com/id' + p.vk_user_id;
+      link.textContent = 'ID ' + p.vk_user_id;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      profile.appendChild(link);
+
+      const date = document.createElement('td');
+      date.textContent = new Date(p.created_at)
+        .toLocaleString('ru-RU', {
+          timeZone: 'Europe/Moscow'
+        });
+
+      tr.append(number, profile, date);
+      rows.appendChild(tr);
+    });
+
+    dashboard.hidden = false;
+    message.textContent = 'Данные обновлены';
+
+  } catch {
+    message.textContent = 'Ошибка доступа или соединения';
+  }
+}
+
+function downloadCSV() {
+  const lines = [
+    'Number;VK ID;Profile;Registered at'
+  ];
+
+  participants.forEach(p => {
+    lines.push([
+      p.id,
+      p.vk_user_id,
+      'https://vk.com/id' + p.vk_user_id,
+      p.created_at
+    ].join(';'));
+  });
+
+  const blob = new Blob(
+    ['\uFEFF' + lines.join('\r\n')],
+    { type: 'text/csv;charset=utf-8' }
+  );
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'gordey-participants.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>
